@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="style.css">
+    <title>Smart To-Do Lamp</title>
+</head>
+
+<body>
+    <div class="container">
+        <h1>TO-DO LIST</h1>
+        <p class="subtitle">Smart task manager connected to a real WiZ lamp</p>
+
+        <div class="status-wrapper">
+            <div id="statusLamp" class="lamp red"></div>
+            <p id="statusText">There are unfinished tasks</p>
+            <p id="lampConnection" class="lamp-connection">Lamp synchronization active</p>
+        </div>
+
+        <div class="input-row">
+            <input type="text" id="taskInput" placeholder="Enter a task">
+            <button id="addTaskButton">Add Task</button>
+        </div>
+        <div class="filter-row">
+            <button class="filter-btn active" data-filter="all">All</button>
+            <button class="filter-btn" data-filter="active">Active</button>
+            <button class="filter-btn" data-filter="completed">Completed</button>
+        </div>
+
+
+        <ul id="taskList"></ul>
+
+        <div id="emptyState" class="empty-state">
+            No tasks yet. Add your first task.
+        </div>
+
+        <p class="counter" id="taskCounter">0 tasks total</p>
+    </div>
+
+    <script>
+        const taskInput = document.getElementById('taskInput');
+        const addTaskButton = document.getElementById('addTaskButton');
+        const taskList = document.getElementById('taskList');
+        const statusLamp = document.getElementById('statusLamp');
+        const statusText = document.getElementById('statusText');
+        const lampConnection = document.getElementById('lampConnection');
+        const taskCounter = document.getElementById('taskCounter');
+        const emptyState = document.getElementById('emptyState');
+        const filterButtons = document.querySelectorAll('.filter-btn');
+
+        let tasks = JSON.parse(localStorage.getItem('tasks')) || [];
+        let lastStatus = null;
+        let currentFilter = 'all';
+
+        function saveTasks() {
+            localStorage.setItem('tasks', JSON.stringify(tasks));
+        }
+
+        function getFilteredTasks() {
+            if (currentFilter === 'active') {
+                return tasks.filter(task => !task.done);
+            }
+            if (currentFilter === 'completed') {
+                return tasks.filter(task => task.done);
+            }
+            return tasks;
+        }
+
+        function updateCounter() {
+            const completed = tasks.filter(task => task.done).length;
+            const remaining = tasks.length - completed;
+            taskCounter.textContent = `Total: ${tasks.length} | Completed: ${completed} | Remaining: ${remaining}`;
+        }
+
+        function updateEmptyState() {
+            const filteredTasks = getFilteredTasks();
+
+            if (tasks.length === 0) {
+                emptyState.textContent = 'No tasks yet. Add your first task.';
+                emptyState.style.display = 'block';
+            } else if (filteredTasks.length === 0) {
+                emptyState.textContent = 'No tasks in this filter.';
+                emptyState.style.display = 'block';
+            } else {
+                emptyState.style.display = 'none';
+            }
+        }
+        function triggerLampEffect() {
+            statusLamp.classList.add('pulse');
+
+            setTimeout(() => {
+                statusLamp.classList.remove('pulse');
+            }, 600);
+        }
+
+        async function pushLampStatus() {
+            const status = tasks.some(t => !t.done) ? "red" : "green";
+
+            if (status === "red") {
+                statusLamp.classList.remove("green");
+                statusLamp.classList.add("red");
+                statusText.textContent = "There are unfinished tasks";
+            } else {
+                statusLamp.classList.remove("red");
+                statusLamp.classList.add("green");
+                statusText.textContent = "All tasks are completed";
+            }
+
+            if (status === lastStatus) return;
+            lastStatus = status;
+
+            try {
+                await fetch("http://localhost:3000/status", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ status })
+                });
+                lampConnection.textContent = "Lamp synchronization active";
+            } catch (e) {
+                lampConnection.textContent = "Lamp connection error";
+                console.error("Lamp error:", e);
+            }
+        }
+
+        function createTaskElement(task) {
+            const listItem = document.createElement('li');
+            listItem.className = 'task-item';
+            if (task.done) {
+                listItem.classList.add('task-done');
+            }
+
+            const leftSide = document.createElement('div');
+            leftSide.className = 'task-left';
+
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = task.done;
+
+            const textSpan = document.createElement('span');
+            textSpan.className = 'task-text';
+            textSpan.textContent = task.text;
+
+            checkbox.addEventListener('change', () => {
+                task.done = checkbox.checked;
+                saveTasks();
+                renderTasks();
+                triggerLampEffect();
+            });
+
+            const deleteBtn = document.createElement('button');
+            deleteBtn.className = 'delete-btn';
+            deleteBtn.textContent = 'Delete';
+
+            deleteBtn.addEventListener('click', () => {
+                listItem.classList.add('removing');
+
+                setTimeout(() => {
+                    tasks = tasks.filter(t => t.id !== task.id);
+                    saveTasks();
+                    renderTasks();
+                }, 300);
+            });
+
+            leftSide.appendChild(checkbox);
+            leftSide.appendChild(textSpan);
+
+            listItem.appendChild(leftSide);
+            listItem.appendChild(deleteBtn);
+
+            taskList.appendChild(listItem);
+        }
+
+        function renderTasks() {
+            taskList.innerHTML = '';
+
+            const filteredTasks = getFilteredTasks();
+            filteredTasks.forEach(task => createTaskElement(task));
+
+            updateCounter();
+            updateEmptyState();
+            pushLampStatus();
+        }
+
+        function addTask() {
+            const taskText = taskInput.value.trim();
+            if (taskText === '') return;
+
+            const task = {
+                id: Date.now(),
+                text: taskText,
+                done: false
+            };
+
+            tasks.push(task);
+            saveTasks();
+            taskInput.value = '';
+
+            renderTasks();
+        }
+
+        addTaskButton.addEventListener('click', addTask);
+
+        taskInput.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') {
+                addTask();
+            }
+        });
+
+        filterButtons.forEach(button => {
+            button.addEventListener('click', () => {
+                currentFilter = button.dataset.filter;
+
+                filterButtons.forEach(btn => btn.classList.remove('active'));
+                button.classList.add('active');
+
+                renderTasks();
+            });
+        });
+
+        renderTasks();
+    </script>
+</body>
+
+</html>
